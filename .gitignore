@@ -1,0 +1,21 @@
+# Build directories
+build/
+*.vcxproj*
+*.sln*
+*.slnx
+
+# Build artifacts
+*.obj
+*.lib
+*.exe
+*.pdb
+*.ilk
+
+# IDE
+.vs/
+*.user
+*.suo
+
+# Preprocessed files
+*.i
+preprocessed.i
