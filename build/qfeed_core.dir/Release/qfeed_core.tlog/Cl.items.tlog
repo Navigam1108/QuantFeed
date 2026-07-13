@@ -1,0 +1,8 @@
+D:\CODE\Qfeed\src\logger.cpp;D:\CODE\Qfeed\build\qfeed_core.dir\Release\logger.obj
+D:\CODE\Qfeed\src\protocol.cpp;D:\CODE\Qfeed\build\qfeed_core.dir\Release\protocol.obj
+D:\CODE\Qfeed\src\market_simulator.cpp;D:\CODE\Qfeed\build\qfeed_core.dir\Release\market_simulator.obj
+D:\CODE\Qfeed\src\subscription_manager.cpp;D:\CODE\Qfeed\build\qfeed_core.dir\Release\subscription_manager.obj
+D:\CODE\Qfeed\src\thread_safe_queue.cpp;D:\CODE\Qfeed\build\qfeed_core.dir\Release\thread_safe_queue.obj
+D:\CODE\Qfeed\src\publisher.cpp;D:\CODE\Qfeed\build\qfeed_core.dir\Release\publisher.obj
+D:\CODE\Qfeed\src\client_session.cpp;D:\CODE\Qfeed\build\qfeed_core.dir\Release\client_session.obj
+D:\CODE\Qfeed\src\server.cpp;D:\CODE\Qfeed\build\qfeed_core.dir\Release\server.obj

@@ -1,0 +1,6 @@
+D:/CODE/Qfeed/build/CMakeFiles/qfeed_core.dir
+D:/CODE/Qfeed/build/CMakeFiles/qfeed_server.dir
+D:/CODE/Qfeed/build/CMakeFiles/qfeed_client.dir
+D:/CODE/Qfeed/build/CMakeFiles/INSTALL.dir
+D:/CODE/Qfeed/build/CMakeFiles/ALL_BUILD.dir
+D:/CODE/Qfeed/build/CMakeFiles/ZERO_CHECK.dir
