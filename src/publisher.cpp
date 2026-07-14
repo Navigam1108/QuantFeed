@@ -2,6 +2,7 @@
 #include "qfeed/publisher.hpp"
 
 #include "qfeed/logger.hpp"
+#include "qfeed/metrics.hpp"
 
 namespace qfeed {
 
@@ -60,6 +61,9 @@ void Publisher::run() {
             if (!session) continue;
             session->send(line);
         }
+
+        global_metrics().increment_updates_broadcast();
+        global_metrics().add_bytes_sent(line.size() * ids.size());
     }
 }
 

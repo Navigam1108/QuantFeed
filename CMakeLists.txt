@@ -37,6 +37,8 @@ add_library(qfeed_core STATIC
     src/publisher.cpp
     src/client_session.cpp
     src/server.cpp
+    src/config.cpp
+    src/metrics.cpp
 )
 target_include_directories(qfeed_core PUBLIC include)
 target_link_libraries(qfeed_core PUBLIC ${_qfeed_net_libs})
@@ -48,6 +50,11 @@ target_link_libraries(qfeed_server PRIVATE qfeed_core)
 # ----- demo client -----
 add_executable(qfeed_client src/client_main.cpp)
 target_link_libraries(qfeed_client PRIVATE qfeed_core)
+
+# ----- tests -----
+add_executable(qfeed_tests tests/tests.cpp)
+target_link_libraries(qfeed_tests PRIVATE qfeed_core)
+add_test(NAME quantfeed_tests COMMAND qfeed_tests)
 
 # ----- install -----
 install(TARGETS qfeed_server qfeed_client RUNTIME DESTINATION bin)

@@ -8,27 +8,30 @@
 
 namespace qfeed {
 
-namespace {
+MarketSimulator::MarketSimulator(ThreadSafeQueue<MarketUpdate>& sink, const Config& config)
+    : sink_(sink), config_(config), rng_(std::random_device{}()) {
 
-constexpr double kInitialPrice = 100.0;
+    // Use configured symbols or fall back to defaults
+    std::vector<std::string> symbols;
+    if (config_.symbols.empty()) {
+        for (const char* s : default_symbols()) {
+            symbols.emplace_back(s);
+        }
+    } else {
+        symbols = config_.symbols;
+    }
 
-}  // namespace
-
-MarketSimulator::MarketSimulator(ThreadSafeQueue<MarketUpdate>& sink,
-                                 std::chrono::milliseconds      interval)
-    : sink_(sink), interval_(interval), rng_(std::random_device{}()) {
-
-    // Seed each symbol with the same starting price and a small per-symbol
-    // sigma. Realistic enough for a demo, deterministic on the *order* of
-    // updates, chaotic in absolute prices.
-    for (const char* sym : default_symbols()) {
+    // Seed each symbol with the configured starting price and per-symbol sigma
+    for (const auto& sym : symbols) {
         SymbolState s;
-        s.last   = kInitialPrice;
-        s.bid    = kInitialPrice - 0.05;
-        s.ask    = kInitialPrice + 0.05;
+        s.last   = config_.initial_price;
+        s.bid    = config_.initial_price - 0.05;
+        s.ask    = config_.initial_price + 0.05;
         s.volume = 0;
-        s.sigma  = 0.05;
+        auto it = config_.volatilities.find(sym);
+        s.sigma  = (it != config_.volatilities.end()) ? it->second : 0.05;
         state_.emplace(sym, s);
+        symbol_keys_.push_back(sym);
     }
 }
 
@@ -40,7 +43,7 @@ void MarketSimulator::start() {
         return;  // already running
     }
     thread_ = std::thread([this] { run(); });
-    LOG_INFO("MarketSimulator started (interval=" << interval_.count() << "ms)");
+    LOG_INFO("MarketSimulator started (interval=" << config_.tick_interval.count() << "ms)");
 }
 
 void MarketSimulator::stop() {
@@ -56,11 +59,8 @@ MarketSimulator::snapshot() const {
 }
 
 MarketUpdate MarketSimulator::tick_once() {
-    // Pick the next symbol in a rotating fashion so each symbol gets
-    // a turn roughly every N intervals. Simple, fair, predictable.
     static std::size_t idx = 0;
-    const auto& symbols = default_symbols();
-    const char* sym = symbols[idx % symbols.size()];
+    const std::string& sym = symbol_keys_[idx % symbol_keys_.size()];
     idx++;
 
     MarketUpdate u;
@@ -68,8 +68,6 @@ MarketUpdate MarketSimulator::tick_once() {
         std::lock_guard<std::mutex> lock(state_mutex_);
         auto& s = state_[sym];
 
-        // Random walk: price += N(0, sigma) * last, so the step scales
-        // with price level. Then derive a 1-cent-wide bid/ask.
         double step = norm_dist_(rng_) * s.sigma * s.last;
         s.last  = std::max(0.01, s.last + step);
         s.bid   = s.last - 0.01;
@@ -91,9 +89,7 @@ void MarketSimulator::run() {
         auto start = std::chrono::steady_clock::now();
         MarketUpdate u = tick_once();
         sink_.push(std::move(u));
-        // Sleep for the remainder of the interval. Sleep until a target
-        // time so we don't drift if the tick work is non-trivial.
-        auto target = start + interval_;
+        auto target = start + config_.tick_interval;
         std::this_thread::sleep_until(target);
     }
 }

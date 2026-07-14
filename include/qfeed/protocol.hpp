@@ -8,6 +8,7 @@
 //   LIST
 //   PING
 //   QUIT
+//   METRICS
 //
 // Server -> client responses:
 //   ACK <message>
@@ -16,6 +17,7 @@
 //   WELCOME QuantFeed 0.1
 //   SYMBOLS AAPL,MSFT,NVDA,GOOG,TSLA
 //   UPDATE <symbol> <last> <bid> <ask> <volume>
+//   METRICS <json>
 //
 // The protocol is intentionally human-readable so the project stays
 // easy to demo with `nc` and so the unit-style tests can reason about
@@ -50,6 +52,7 @@ std::string make_pong();
 std::string make_welcome(std::string_view server_name,
                          std::string_view version);
 std::string make_symbols(std::string_view comma_separated);
+std::string make_metrics(std::string_view json);
 
 // Strip trailing CR (so we cope with \r\n terminators) and any leading /
 // trailing whitespace.

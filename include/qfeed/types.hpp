@@ -46,6 +46,7 @@ enum class CommandKind {
     List,
     Ping,
     Quit,
+    Metrics,
     Unknown,
 };
 

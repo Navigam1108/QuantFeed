@@ -5,6 +5,7 @@
 #pragma once
 
 #include "qfeed/client_session.hpp"
+#include "qfeed/config.hpp"
 #include "qfeed/market_simulator.hpp"
 #include "qfeed/publisher.hpp"
 #include "qfeed/subscription_manager.hpp"
@@ -20,18 +21,6 @@
 #include <unordered_map>
 
 namespace qfeed {
-
-struct ServerConfig {
-    std::uint16_t               port{9000};
-    std::string                 bind_address{"0.0.0.0"};
-    std::chrono::milliseconds   tick_interval{100};
-    std::string                 server_name{"QuantFeed"};
-    std::string                 version{"0.1.0"};
-    // When true (default) accept() runs on a dedicated thread; when
-    // false, the caller's thread blocks in run_until_stopped(). Either
-    // way, signals to stop() wake the accept loop.
-    bool                        background_accept{true};
-};
 
 class Server {
 public:

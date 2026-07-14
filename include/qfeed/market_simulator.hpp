@@ -12,6 +12,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 namespace qfeed {
 
@@ -26,8 +27,14 @@ public:
         double      sigma{0.05};
     };
 
-    MarketSimulator(ThreadSafeQueue<MarketUpdate>& sink,
-                    std::chrono::milliseconds      interval = std::chrono::milliseconds{100});
+    struct Config {
+        std::chrono::milliseconds tick_interval{100};
+        double                    initial_price = 100.0;
+        std::vector<std::string>  symbols;
+        std::unordered_map<std::string, double> volatilities;
+    };
+
+    MarketSimulator(ThreadSafeQueue<MarketUpdate>& sink, const Config& config = {});
     ~MarketSimulator();
 
     MarketSimulator(const MarketSimulator&) = delete;
@@ -49,13 +56,14 @@ private:
     MarketUpdate tick_once();
 
     ThreadSafeQueue<MarketUpdate>&   sink_;
-    std::chrono::milliseconds        interval_;
+    Config                           config_;
 
     mutable std::mutex               state_mutex_;
     std::unordered_map<std::string, SymbolState> state_;
 
     std::mt19937_64                  rng_;
     std::normal_distribution<double> norm_dist_{0.0, 1.0};
+    std::vector<std::string>         symbol_keys_;
 
     std::thread                      thread_;
     std::atomic<bool>                running_{false};

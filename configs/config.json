@@ -1,0 +1,21 @@
+{
+  "server": {
+    "bind_address": "0.0.0.0",
+    "port": 9000
+  },
+  "market_simulator": {
+    "tick_interval_ms": 100,
+    "initial_price": 100.0,
+    "symbols": ["AAPL", "MSFT", "NVDA", "GOOG", "TSLA"],
+    "volatilities": {
+      "AAPL": 0.05,
+      "MSFT": 0.04,
+      "NVDA": 0.08,
+      "GOOG": 0.03,
+      "TSLA": 0.10
+    }
+  },
+  "logging": {
+    "level": "info"
+  }
+}

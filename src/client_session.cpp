@@ -2,6 +2,7 @@
 #include "qfeed/client_session.hpp"
 
 #include "qfeed/logger.hpp"
+#include "qfeed/metrics.hpp"
 
 #include <cerrno>
 #include <cstring>
@@ -104,6 +105,7 @@ void ClientSession::send(const std::string& line) {
             if (e == EAGAIN || e == EWOULDBLOCK) continue;
 #endif
             LOG_WARN("send to client " << id_ << " failed: " << e);
+            global_metrics().increment_send_errors();
             close();
             return;
         }
@@ -144,6 +146,7 @@ void ClientSession::reader_loop() {
         }
 
         read_buffer_.append(buf, static_cast<std::size_t>(n));
+        global_metrics().add_bytes_received(static_cast<std::size_t>(n));
 
         // Drain complete lines from the buffer. We tolerate \r\n and
         // bare \n terminators.
@@ -157,6 +160,12 @@ void ClientSession::reader_loop() {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty()) continue;
             Command cmd = parse_command(line);
+            if (cmd.kind != CommandKind::Unknown) {
+                global_metrics().increment_commands_parsed();
+            } else {
+                global_metrics().increment_parse_errors();
+            }
+            global_metrics().increment_messages_received();
             command_queue_.push(std::move(cmd));
         }
     }

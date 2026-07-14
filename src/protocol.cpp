@@ -71,6 +71,8 @@ Command parse_command(std::string_view line) {
         cmd.kind = CommandKind::Ping;
     } else if (iequals(verb, "QUIT") || iequals(verb, "DISCONNECT") || iequals(verb, "EXIT")) {
         cmd.kind = CommandKind::Quit;
+    } else if (iequals(verb, "METRICS")) {
+        cmd.kind = CommandKind::Metrics;
     } else {
         cmd.kind = CommandKind::Unknown;
     }
@@ -140,6 +142,13 @@ std::string make_welcome(std::string_view server_name, std::string_view version)
 std::string make_symbols(std::string_view comma_separated) {
     std::string out = "SYMBOLS ";
     out.append(comma_separated);
+    out.push_back('\n');
+    return out;
+}
+
+std::string make_metrics(std::string_view json) {
+    std::string out = "METRICS ";
+    out.append(json);
     out.push_back('\n');
     return out;
 }

@@ -2,6 +2,7 @@
 #include "qfeed/server.hpp"
 
 #include "qfeed/logger.hpp"
+#include "qfeed/metrics.hpp"
 #include "qfeed/protocol.hpp"
 
 #include <array>
@@ -90,8 +91,14 @@ void close_listen_socket(socket_t s) {
 Server::Server(ServerConfig config)
     : config_(std::move(config)),
       listen_socket_(kInvalidSocket),
-      simulator_(std::make_unique<MarketSimulator>(update_queue_,
-                                                   config_.tick_interval)),
+      simulator_(std::make_unique<MarketSimulator>(update_queue_, [&] {
+          MarketSimulator::Config ms_config;
+          ms_config.tick_interval = config_.tick_interval;
+          ms_config.initial_price = config_.initial_price;
+          ms_config.symbols = config_.symbols;
+          ms_config.volatilities = config_.volatilities;
+          return ms_config;
+      }())),
       publisher_(std::make_unique<Publisher>(update_queue_, subs_)) {}
 
 Server::~Server() { stop(); }
@@ -216,6 +223,7 @@ void Server::register_session(ClientSession::Ptr session) {
         sessions_.emplace(session->id(), session);
     }
     publisher_->register_session(session);
+    global_metrics().increment_clients_connected();
 }
 
 void Server::drop_session(std::uint64_t id) {
@@ -230,6 +238,7 @@ void Server::drop_session(std::uint64_t id) {
     publisher_->unregister_session(id);
     subs_.remove_client(id);
     if (session) session->close();
+    global_metrics().increment_clients_disconnected();
 }
 
 void Server::accept_loop() {
@@ -366,6 +375,10 @@ void Server::handle_command(ClientSession& session, const Command& cmd) {
         }
         case CommandKind::Ping: {
             session.send(make_pong());
+            break;
+        }
+        case CommandKind::Metrics: {
+            session.send(make_metrics(global_metrics().to_json()));
             break;
         }
         case CommandKind::Quit: {
