@@ -1,0 +1,52 @@
+[
+  {
+    "name": "Baseline (10c, 5s, 5s, 100ms)",
+    "clients": 10,
+    "symbols": 5,
+    "duration": 5,
+    "tick_ms": 100,
+    "expected": 500.0,
+    "actual": 457,
+    "rate": 91.4
+  },
+  {
+    "name": "Scale Clients (50c, 5s, 5s, 100ms)",
+    "clients": 50,
+    "symbols": 5,
+    "duration": 5,
+    "tick_ms": 100,
+    "expected": 2500.0,
+    "actual": 722,
+    "rate": 28.88
+  },
+  {
+    "name": "Scale Symbols (10c, 15s, 5s, 100ms)",
+    "clients": 10,
+    "symbols": 15,
+    "duration": 5,
+    "tick_ms": 100,
+    "expected": 500.0,
+    "actual": 389,
+    "rate": 77.8
+  },
+  {
+    "name": "High Freq (10c, 5s, 5s, 50ms)",
+    "clients": 10,
+    "symbols": 5,
+    "duration": 5,
+    "tick_ms": 50,
+    "expected": 1000.0,
+    "actual": 787,
+    "rate": 78.7
+  },
+  {
+    "name": "Stress (50c, 15s, 5s, 100ms)",
+    "clients": 50,
+    "symbols": 5,
+    "duration": 15,
+    "tick_ms": 100,
+    "expected": 7500.0,
+    "actual": 2002,
+    "rate": 26.693333333333335
+  }
+]
