@@ -15,6 +15,7 @@
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <vector>
 
 namespace qfeed {
 
@@ -42,6 +43,18 @@ public:
         T value = std::move(queue_.front());
         queue_.pop();
         return value;
+    }
+
+    // Drain all available items into a vector (single lock).
+    std::vector<T> try_pop_all() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<T> out;
+        out.reserve(queue_.size());
+        while (!queue_.empty()) {
+            out.push_back(std::move(queue_.front()));
+            queue_.pop();
+        }
+        return out;
     }
 
     // Block until an item is available OR the queue is closed and drained.

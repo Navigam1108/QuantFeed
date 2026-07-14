@@ -34,7 +34,7 @@ public:
         std::unordered_map<std::string, double> volatilities;
     };
 
-    MarketSimulator(ThreadSafeQueue<MarketUpdate>& sink, const Config& config = {});
+    MarketSimulator(ThreadSafeQueue<MarketUpdate>& sink, Config config);
     ~MarketSimulator();
 
     MarketSimulator(const MarketSimulator&) = delete;
@@ -53,7 +53,7 @@ public:
 
 private:
     void run();
-    MarketUpdate tick_once();
+    MarketUpdate tick_symbol(const std::string& symbol);
 
     ThreadSafeQueue<MarketUpdate>&   sink_;
     Config                           config_;

@@ -15,6 +15,10 @@
 #include <string>
 #include <utility>
 
+#ifndef QFEED_WINDOWS
+    #include <fcntl.h>
+#endif
+
 #ifdef QFEED_WINDOWS
     #include <ws2tcpip.h>
     // sockaddr_in / htons / htonl / ntohs come from winsock2.h, which is
@@ -83,6 +87,39 @@ void close_listen_socket(socket_t s) {
     if (s != kInvalidSocket) ::closesocket(s);
 #else
     if (s >= 0) ::close(s);
+#endif
+}
+
+// Configure a client socket for high-throughput:
+//   - Disable Nagle (TCP_NODELAY) so small updates are sent immediately
+//   - Large send buffer (256 KB) to absorb short-term spikes
+//   - Non-blocking mode so one slow client never blocks the publisher
+void tune_client_socket(socket_t fd) {
+    if (fd == kInvalidSocket) return;
+
+#ifdef QFEED_WINDOWS
+    // TCP_NODELAY
+    int yes = 1;
+    ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY,
+                 reinterpret_cast<const char*>(&yes), sizeof(yes));
+
+    // Large send buffer
+    int sndbuf = 256 * 1024;
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF,
+                 reinterpret_cast<const char*>(&sndbuf), sizeof(sndbuf));
+
+    // Non-blocking
+    unsigned long nonblock = 1;
+    ::ioctlsocket(fd, FIONBIO, &nonblock);
+#else
+    int yes = 1;
+    ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
+
+    int sndbuf = 256 * 1024;
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags != -1) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 #endif
 }
 
@@ -268,6 +305,9 @@ void Server::accept_loop() {
             continue;
 #endif
         }
+
+        // Tune socket for low-latency, high-throughput delivery
+        tune_client_socket(fd);
 
         std::uint64_t id = next_client_id_.fetch_add(1);
         std::string   peer_str = peer_to_string(peer);

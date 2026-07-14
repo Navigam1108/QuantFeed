@@ -87,35 +87,31 @@ void ClientSession::send(const std::string& line) {
     std::lock_guard<std::mutex> lock(send_mutex_);
     if (closing_.load() || socket_ == kInvalidSocket) return;
 
-    const char* data = line.data();
-    std::size_t remaining = line.size();
-    while (remaining > 0) {
+    // Non-blocking best-effort send: on backpressure drop the data
+    // rather than blocking the publisher thread.
+    int sent = 0;
 #ifdef QFEED_WINDOWS
-        int n = ::send(socket_, data,
-                       static_cast<int>(remaining), 0);
-#else
-        ssize_t n = ::send(socket_, data, remaining, 0);
-#endif
-        if (n < 0) {
-            int e = last_error();
-#ifdef QFEED_WINDOWS
-            if (e == WSAEINTR || e == WSAEWOULDBLOCK) continue;
-#else
-            if (e == EINTR) continue;
-            if (e == EAGAIN || e == EWOULDBLOCK) continue;
-#endif
-            LOG_WARN("send to client " << id_ << " failed: " << e);
-            global_metrics().increment_send_errors();
-            close();
-            return;
-        }
-        if (n == 0) {
-            close();
-            return;
-        }
-        data      += n;
-        remaining -= static_cast<std::size_t>(n);
+    sent = ::send(socket_, line.data(),
+                  static_cast<int>(line.size()), 0);
+    if (sent < 0) {
+        int e = ::WSAGetLastError();
+        if (e == WSAEWOULDBLOCK) return;   // buffer full, skip
+        if (e == WSAEINTR) return;
+        LOG_WARN("send to client " << id_ << " failed: " << e);
+        global_metrics().increment_send_errors();
+        close();
     }
+#else
+    sent = static_cast<int>(::send(socket_, line.data(), line.size(), 0));
+    if (sent < 0) {
+        int e = errno;
+        if (e == EAGAIN || e == EWOULDBLOCK) return;
+        if (e == EINTR) return;
+        LOG_WARN("send to client " << id_ << " failed: " << e);
+        global_metrics().increment_send_errors();
+        close();
+    }
+#endif
 }
 
 void ClientSession::reader_loop() {
@@ -138,8 +134,16 @@ void ClientSession::reader_loop() {
             int e = last_error();
 #ifdef QFEED_WINDOWS
             if (e == WSAEINTR) continue;
+            if (e == WSAEWOULDBLOCK) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                continue;
+            }
 #else
             if (e == EINTR) continue;
+            if (e == EAGAIN || e == EWOULDBLOCK) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                continue;
+            }
 #endif
             LOG_WARN("recv from client " << id_ << " failed: " << e);
             break;
@@ -160,12 +164,7 @@ void ClientSession::reader_loop() {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty()) continue;
             Command cmd = parse_command(line);
-            if (cmd.kind != CommandKind::Unknown) {
-                global_metrics().increment_commands_parsed();
-            } else {
-                global_metrics().increment_parse_errors();
-            }
-            global_metrics().increment_messages_received();
+            global_metrics().add_message(cmd.kind != CommandKind::Unknown);
             command_queue_.push(std::move(cmd));
         }
     }

@@ -8,8 +8,8 @@
 
 namespace qfeed {
 
-MarketSimulator::MarketSimulator(ThreadSafeQueue<MarketUpdate>& sink, const Config& config)
-    : sink_(sink), config_(config), rng_(std::random_device{}()) {
+MarketSimulator::MarketSimulator(ThreadSafeQueue<MarketUpdate>& sink, Config config)
+    : sink_(sink), config_(std::move(config)), rng_(std::random_device{}()) {
 
     // Use configured symbols or fall back to defaults
     std::vector<std::string> symbols;
@@ -58,37 +58,33 @@ MarketSimulator::snapshot() const {
     return state_;  // copy
 }
 
-MarketUpdate MarketSimulator::tick_once() {
-    static std::size_t idx = 0;
-    const std::string& sym = symbol_keys_[idx % symbol_keys_.size()];
-    idx++;
-
+MarketUpdate MarketSimulator::tick_symbol(const std::string& sym) {
     MarketUpdate u;
-    {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        auto& s = state_[sym];
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    auto& s = state_[sym];
 
-        double step = norm_dist_(rng_) * s.sigma * s.last;
-        s.last  = std::max(0.01, s.last + step);
-        s.bid   = s.last - 0.01;
-        s.ask   = s.last + 0.01;
-        s.volume += 100 + static_cast<std::int64_t>(std::abs(norm_dist_(rng_)) * 900);
+    double step = norm_dist_(rng_) * s.sigma * s.last;
+    s.last  = std::max(0.01, s.last + step);
+    s.bid   = s.last - 0.01;
+    s.ask   = s.last + 0.01;
+    s.volume += 100 + static_cast<std::int64_t>(std::abs(norm_dist_(rng_)) * 900);
 
-        u.symbol = sym;
-        u.last   = s.last;
-        u.bid    = s.bid;
-        u.ask    = s.ask;
-        u.volume = s.volume;
-        u.timestamp = std::chrono::system_clock::now();
-    }
+    u.symbol = sym;
+    u.last   = s.last;
+    u.bid    = s.bid;
+    u.ask    = s.ask;
+    u.volume = s.volume;
+    u.timestamp = std::chrono::system_clock::now();
     return u;
 }
 
 void MarketSimulator::run() {
     while (running_.load(std::memory_order_relaxed)) {
         auto start = std::chrono::steady_clock::now();
-        MarketUpdate u = tick_once();
-        sink_.push(std::move(u));
+        // Generate one update per symbol each tick (5x more throughput)
+        for (const auto& sym : symbol_keys_) {
+            sink_.push(tick_symbol(sym));
+        }
         auto target = start + config_.tick_interval;
         std::this_thread::sleep_until(target);
     }

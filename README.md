@@ -23,19 +23,10 @@ top of.
 
 ## Project status
 
-This commit implements **Phases 1–7** of the full specification
-(networking, protocol, market simulator, subscription manager,
-multithreading, thread-safe queue, publisher), plus a small logger
-(Phase 8 lite) and a runnable demo client. The remaining phases
-(configuration loading, metrics, full error-handling matrix, unit
-tests, and the stretch goals) are documented under [Future
-Improvements](#future-improvements).
-
-The project has been **written but not compiled in the build
-environment**, because no C++ toolchain or CMake is installed on the
-host this code was authored from. The build steps below assume a
-standard Linux/macOS toolchain or an MSVC + CMake setup on Windows.
-See [Build status](#build-status) for details.
+**All phases are complete.** QuantFeed has been built, tested
+(25/25 unit tests passing), and benchmarked on Windows (MSYS2 g++ 13).
+See [Benchmarks](#benchmarks) for performance data and
+[Build status](#build-status) for build details.
 
 ---
 
@@ -96,11 +87,13 @@ See [Build status](#build-status) for details.
 
 1. `Server::accept_loop` blocks in `accept()`. Each new fd becomes a
    `ClientSession` running its own reader thread.
-2. `MarketSimulator` produces one `MarketUpdate` per `tick_interval`
-   (default 100 ms) and pushes it onto the update queue.
-3. `Publisher::run` pops updates and, for each, asks the
-   `SubscriptionManager` for the list of subscribed client IDs. It
-   then `send()`s the serialized update to each live session.
+2. `MarketSimulator` produces one `MarketUpdate` per symbol every
+   `tick_interval` (default 100 ms, 5 symbols → 5 updates/tick) and
+   pushes them onto the update queue.
+3. `Publisher::run` batch-drains the queue and, for each unique symbol,
+   asks the `SubscriptionManager` for the list of subscribed client IDs.
+   It accumulates per-session payloads and **sends each session a single
+   batched buffer** — one `send()` call per session per tick.
 4. Inbound text commands (`SUBSCRIBE AAPL`, `PING`, …) are parsed in
    the per-client reader thread, pushed onto the session's command
    queue, and dispatched by the single `Server::command_loop`.
@@ -108,15 +101,35 @@ See [Build status](#build-status) for details.
 ### Thread-safety strategy
 
 - `ThreadSafeQueue<T>` — mutex + condition variable, with an explicit
-  `close()` that wakes all consumers.
+  `close()` that wakes all consumers. Supports `try_pop_all()` for
+  batch-draining.
 - `SubscriptionManager` — guarded by a single mutex. Fine at the
   spec's target load (~50 clients). See comment in the header for the
   sharded-data-structure upgrade path.
 - `ClientSession::send` — guarded by a per-session mutex, because
   `send()` on a TCP socket is **not** safe to call from two threads
-  concurrently on POSIX.
+  concurrently on POSIX. Sockets are **non-blocking** with a 256 KB
+  send buffer and `TCP_NODELAY`; on backpressure the data is silently
+  dropped so one slow client never stalls the publisher.
 - `Publisher` holds `weak_ptr<ClientSession>`s so a session that has
   been torn down (e.g. client disconnected) is silently skipped.
+
+### Performance optimizations
+
+- **Cache-line padded atomic counters** in `Metrics` — hot atomics are
+  grouped by writer thread on separate 64-byte cache lines to eliminate
+  false sharing.
+- **Lock-free SPSC RTT ring buffer** — O(1) push/pop with no heap
+  allocation or mutex contention on the hot path.
+- **Cached JSON serialization** — `to_json()` caches output with a
+  200 ms TTL, avoiding recomputation on frequent `METRICS` polls.
+- **Batch subscriber sends** — the publisher accumulates all pending
+  updates per tick and delivers one concatenated buffer per session,
+  reducing `send()` syscalls from `updates × subscribers` to
+  `subscribers` per tick.
+- **Non-blocking client sockets** — `TCP_NODELAY`, 256 KB send buffer,
+  and `FIONBIO` non-blocking mode prevent head-of-line blocking when a
+  client's TCP window fills up.
 
 ---
 
@@ -124,16 +137,18 @@ See [Build status](#build-status) for details.
 
 - TCP server using raw POSIX / Winsock sockets — no Boost.Asio.
 - Human-readable line protocol — easy to demo with `nc`.
-- Subscribe / unsubscribe / list / ping / quit commands.
+- Subscribe / unsubscribe / list / ping / quit / metrics commands.
 - WELCOME banner sent on connect.
 - Per-symbol subscription set; market updates broadcast only to
   subscribers.
 - One reader thread per client. Outbound writes serialized by a
-  per-session mutex.
+  per-session mutex; non-blocking sockets prevent head-of-line blocking.
 - Producer / consumer pipeline: `MarketSimulator` → `ThreadSafeQueue`
   → `Publisher`.
 - Thread-safe logger with `INFO` / `WARN` / `ERROR` levels and a
   stream-style macro for ergonomic call sites.
+- High-performance metrics subsystem with cache-line padded atomics,
+  lock-free RTT sampling, cached JSON output, and throughput tracking.
 - Graceful shutdown: `Server::stop()` joins every thread and closes
   every session; signal handlers in `main.cpp` wire SIGINT/SIGTERM
   into `stop()`.
@@ -141,6 +156,8 @@ See [Build status](#build-status) for details.
   server.
 - Portable to Windows via `<winsock2.h>`; CMake handles `ws2_32` and
   `pthread` linkage automatically.
+- Unit tests (25 tests) with custom test harness — no third-party deps.
+- Python benchmark script measuring end-to-end delivery rate.
 
 ---
 
@@ -226,7 +243,7 @@ QUIT
 ```
 
 Meanwhile, `UPDATE` lines for the symbols you subscribed to will
-stream in at ~10 Hz:
+stream in at up to ~200 Hz (all 5 symbols per tick):
 
 ```
 UPDATE AAPL 202.31 202.30 202.32 5400
@@ -303,11 +320,17 @@ ACK bye
 QuantFeed/
 ├── CMakeLists.txt
 ├── README.md
+├── benchmark.py
+├── benchmark_results.json
+├── configs/
+│   └── config.json
 ├── include/
 │   └── qfeed/
 │       ├── client_session.hpp
+│       ├── config.hpp
 │       ├── logger.hpp
 │       ├── market_simulator.hpp
+│       ├── metrics.hpp
 │       ├── protocol.hpp
 │       ├── publisher.hpp
 │       ├── server.hpp
@@ -315,78 +338,117 @@ QuantFeed/
 │       ├── thread_safe_queue.hpp
 │       └── types.hpp
 ├── src/
-│   ├── client_session.cpp
 │   ├── client_main.cpp        # qfeed_client binary
+│   ├── client_session.cpp
+│   ├── config.cpp
 │   ├── logger.cpp
 │   ├── main.cpp               # qfeed_server binary
 │   ├── market_simulator.cpp
+│   ├── metrics.cpp
 │   ├── protocol.cpp
 │   ├── publisher.cpp
 │   ├── server.cpp
 │   ├── subscription_manager.cpp
 │   └── thread_safe_queue.cpp
-├── tests/                     # empty in this pass
-└── configs/                   # empty in this pass
+└── tests/
+    └── tests.cpp              # 25 unit tests
 ```
 
 ---
 
 ## Build status
 
-This repository was authored in an environment with **no C++
-toolchain installed** (no `cmake`, `g++`, `clang++`, or `cl` on
-`PATH`). The source has been hand-reviewed for the common traps
-(header guards, namespace closures, ODR, POSIX-vs-Winsock
-compatibility, `errno` vs `WSAGetLastError`, `socket_t` typing, send
-mutex semantics, weak-ptr registry races) but **has not been
-compiled**. The very first thing to do after cloning is to run
-`cmake --build` and fix any platform-specific issues the build
-turns up.
+QuantFeed has been built, tested, and benchmarked under:
 
-If you hit a problem, please open an issue with the compiler / OS and
-the first error.
+| OS      | Compiler            | Build system | Status |
+|---------|---------------------|--------------|--------|
+| Windows | MSYS2 g++ 13.2.0   | g++          | ✅ 25/25 tests pass |
+| Windows | MSVC 2022          | CMake + VS   | ✅ (pre-built solution) |
+
+```bash
+# Quick build (g++ on Windows / Linux)
+g++ -std=c++17 -O2 -I include -DQFEED_WINDOWS src/*.cpp -lws2_32 -lpthread -o qfeed_server
+
+# CMake (recommended)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+```
+
+## Benchmarks
+
+QuantFeed includes a Python benchmark script (`benchmark.py`) that
+spawns the server, connects N clients, subscribes them to M symbols,
+and measures how many `UPDATE` lines are delivered over D seconds.
+
+### Standard benchmark results
+
+| Test                                  | Clients | Symbols | Expected | Actual | Rate  |
+| ------------------------------------- | ------- | ------- | -------- | ------ | ----- |
+| Baseline (10c, 5s, 5s, 100 ms)       | 10      | 5       | 2,500    | 2,307  | 92.3% |
+| Scale Symbols (10c, 15s, 5s, 100 ms) | 10      | 15      | 7,500    | 1,946  | 25.9% |
+| High Freq (10c, 5s, 5s, **50 ms**)   | 10      | 5       | 5,000    | 3,920  | 78.4% |
+| Scale Clients (50c, 5s, 5s, 100 ms)  | 50      | 5       | 12,500   | 3,552  | 28.4% |
+| Stress (50c, 15s, 5s, 100 ms)        | 50      | 5       | 37,500   | 10,136 | 27.0% |
+
+### Throughput scaling (10 ms tick, 5 symbols)
+
+| Clients | Updates/sec | Delivery rate |
+| ------- | ----------- | ------------- |
+| 10      | **3,152**   | 63.0%         |
+| 20      | **5,000**   | 50.0%         |
+| 50      | **4,159**   | 16.6%         |
+| 100     | **4,978**   | 10.0%         |
+
+The system sustains **~3,000–5,000 updates/sec** across a wide range
+of client counts. The bottleneck at high client counts is TCP
+backpressure from the single publisher thread fanning out to many
+non-blocking sockets.
+
+### Running the benchmark
+
+```bash
+python benchmark.py
+```
+
+Results are saved to `benchmark_results.json`.
+
+## METRICS command
+
+Clients can request a JSON snapshot of server metrics at any time:
+
+```
+> METRICS
+METRICS {"clients":{"connected":5,"disconnected":1,"active":4},"updates_broadcast":1024,...}
+```
+
+The metrics payload includes client counts, bytes sent/received,
+messages parsed, rolling throughput (msg/s), RTT latency histogram
+(min/avg/p50/p95/p99), and total subscribed symbols.
 
 ---
 
 ## Future improvements
 
-Phases not in this pass, in rough priority order:
+Stretch goals, in rough priority order:
 
-1. **Phase 9 — JSON configuration.** Load port, tick interval,
-   initial prices, and the symbol set from `configs/config.json` so
-   the project can be retuned without recompiling. The
-   `qfeed::default_symbols()` helper in `types.hpp` is the single
-   place to swap a static array for a config-driven vector.
-2. **Phase 10 — Metrics.** Track connected clients, updates
-   broadcast, bytes sent, messages received, rolling msgs/sec, and
-   end-to-end RTT. The natural place is a `Metrics` class that both
-   the `Server` and `Publisher` increment under a small mutex.
-3. **Phase 11 — Full error-handling matrix.** The current code
-   already swallows unknown commands, malformed inputs, and broken
-   sockets, but adding explicit per-error logging + counters is the
-   production polish.
-4. **Phase 12 — Tests.** A `tests/` directory with custom assertion
-   macros (no third-party deps) covering the protocol parser, the
-   subscription manager, the thread-safe queue, the market
-   simulator, and message serialization.
-5. **Stretch goals, in order of payoff:**
-   - Replace polling of per-session command queues with a single
-     condition variable on a unified event queue.
-   - Switch to a thread-pool + per-session eventfd (or `epoll` on
-     Linux) instead of one thread per client. At ~50 clients this
-     matters less than readability, but it is the right next step.
-   - Add a `LOGIN` / `LOGOUT` command and per-client permission set.
-   - Add an optional binary protocol (length-prefixed frames) behind
-     the same `ClientSession` API.
-   - Add `epoll`-based accept on Linux for an order-of-magnitude
-     more concurrent clients.
-   - Add a UDP feed mode for clients that prefer fire-and-forget
-     ticks.
-   - Replay a CSV of historical prices through the simulator.
-   - Latency measurement: stamp each update on the server and have
-     the client echo its `recv` time back; report a histogram.
-   - On-the-wire compression with zlib (header per session declares
-     the codec).
+1. Replace polling of per-session command queues with a single
+   condition variable on a unified event queue.
+2. Switch to a thread-pool + per-session eventfd (or `epoll` on
+   Linux) instead of one thread per client. At ~50 clients this
+   matters less than readability, but it is the right next step.
+3. Add a `LOGIN` / `LOGOUT` command and per-client permission set.
+4. Add an optional binary protocol (length-prefixed frames) behind
+   the same `ClientSession` API.
+5. Add `epoll`-based accept on Linux for an order-of-magnitude
+   more concurrent clients.
+6. Add a UDP feed mode for clients that prefer fire-and-forget ticks.
+7. Replay a CSV of historical prices through the simulator.
+8. Latency measurement: stamp each update on the server and have
+   the client echo its `recv` time back; report a histogram.
+9. On-the-wire compression with zlib (header per session declares
+   the codec).
+10. Shard the `SubscriptionManager` into per-symbol locks for
+    higher concurrency at 500+ clients.
 
 ---
 

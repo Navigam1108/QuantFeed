@@ -69,9 +69,9 @@ def run_test(name, clients, symbols, duration, tick_ms):
     except: pass
 
     # Calculate expected
-    # Round-robin: 1 update per tick, so ticks_per_sec total updates
+    # Each tick generates updates for ALL symbols simultaneously
     ticks_per_sec = 1000 / tick_ms
-    expected_per_client = ticks_per_sec * duration
+    expected_per_client = ticks_per_sec * duration * symbols
     expected_total = expected_per_client * clients
     actual = received['count']
     rate = actual / expected_total * 100 if expected_total > 0 else 0
